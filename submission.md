@@ -1,11 +1,11 @@
 # PHIẾU NỘP BÀI – HACKATHON 01
 
 - **Mã đề:** 05
-- **Họ và tên:Vũ Đức Huy Hoàng
-- **Lớp:HN-CNTT2
-- **Link repository GitHub:https://github.com/Hoang2006-creater/PTIT_CNTT2_AIDD_VuDucHuyHoang_HACKATHON_005
-- **Hệ điều hành:** (Windows / macOS)
-- **Phiên bản Java, Node.js:18
+- **Họ và tên:** Vũ Đức Huy Hoàng
+- **Lớp:** HN-CNTT2
+- **Link repository GitHub:** https://github.com/Hoang2006-creater/PTIT_CNTT2_AIDD_VuDucHuyHoang_HACKATHON_005
+- **Hệ điều hành:** Windows
+- **Phiên bản Java, Node.js:** OpenJDK 17.0.21.1 (Temurin), Node.js v22.18.0 (npm 10.9.3)
 
 ---
 
@@ -14,7 +14,12 @@
 Ghi đường dẫn các tệp quy ước dự án, đặc tả và kế hoạch trong repository (giảng viên chấm trực tiếp trên các tệp này). Ghi rõ tệp và mục chứa quyết định của bạn về trường hợp tăng suất sau giờ chốt bếp (mục 4.3):
 
 ```text
-(Ghi tại đây)
+- Quy ước dự án: AGENTS.md
+- Đặc tả hệ thống: docs/spec.md
+- Kế hoạch triển khai: docs/plan.md
+- Quyết định về trường hợp tăng suất sau giờ chốt bếp (mục 4.3):
+  Tệp: docs/spec.md – Mục 3.3. Quy tắc tự quyết mục 4.3 – Tăng suất sau giờ chốt bếp (Đơn giao ngày mai).
+  Nội dung: Không cho phép tăng suất đối với đơn giao ngày mai (deliveryDate == TODAY + 1), trả HTTP 409 Conflict; chỉ áp dụng cho thao tác tăng suất, không áp dụng cho tạo hoặc xác nhận đơn.
 ```
 
 ---
@@ -354,5 +359,54 @@ Ca 6 | Thực tế: HTTP 200 | {"date":"2026-12-12","deliveredOrderCount":1,"del
 Dán kết quả `git log --oneline`, `git diff --stat <commit đầu> HEAD`, `git status` và `npm run build` (trong `frontend/`). Ghi 1–2 câu nhận xét: có tệp nào bị sửa ngoài phạm vi không.
 
 ```text
-(Dán kết quả tại đây)
+=== git log --oneline ===
+fad92a4 docs: review three business logic defects in agent patch
+4dcbc73 feat: implement daily delivery and revenue reports
+bc663e9 feat: implement order delivery service fees and VAT
+7075e64 feat: implement quantity increases tiered fees and persistent history
+abaa2c8 feat: add delivery date filtering and order confirmation
+f5a0e40 fix: enforce daily meal capacity when creating orders
+9c7c358 docs: define project rules specification and implementation plan
+5b45939 chore: initial starter-kit (Exam 05 - CateringBox)
+
+=== git diff --stat 5b45939 HEAD ===
+ AGENTS.md                                          |  79 +++++
+ .../controller/MealOrderController.java            |  35 +-
+ .../cateringbox/controller/ReportController.java   |  23 ++
+ .../com/cateringbox/dto/ChangeQuantityRequest.java |  15 +
+ .../com/cateringbox/dto/DailyReportResponse.java   |  32 ++
+ .../com/cateringbox/dto/DeliverOrderRequest.java   |  15 +
+ .../com/cateringbox/model/QuantityChangeLog.java   |  51 +++
+ .../repository/MealOrderRepository.java            |  18 +
+ .../cateringbox/repository/MenuItemRepository.java |   9 +
+ .../repository/QuantityChangeLogRepository.java    |   9 +
+ .../com/cateringbox/service/MealOrderService.java  | 249 ++++++++++++-
+ .../cateringbox/service/MealOrderServiceTest.java  | 385 +++++++++++++++++++++
+ cateringbox-order/frontend/src/App.jsx             | 346 +++++++++++++++++-
+ cateringbox-order/frontend/src/api/ordersApi.js    |  42 ++-
+ cateringbox-order/frontend/src/styles.css          |  34 ++
+ docs/plan.md                                       | 172 +++++++++
+ docs/spec.md                                       | 218 ++++++++++++
+ submission.md                                      | 304 +++++++++++++++-
+ 18 files changed, 2010 insertions(+), 26 deletions(-)
+
+=== git status (trước commit T07) ===
+ M submission.md
+(Không có tệp .env, backend/build, backend/.gradle, frontend/node_modules hay frontend/dist nào bị theo dõi trong Git.)
+
+=== .\gradlew.bat test (trong cateringbox-order/backend/) ===
+BUILD SUCCESSFUL in 8s (24/24 unit tests pass trong MealOrderServiceTest)
+
+=== npm run build (chạy npm.cmd run build trong cateringbox-order/frontend/) ===
+vite v5.4.21 building for production...
+✓ 32 modules transformed.
+dist/index.html                   0.42 kB │ gzip:  0.29 kB
+dist/assets/index-DhAt1_vp.css    1.50 kB │ gzip:  0.63 kB
+dist/assets/index-CVKgwobM.js   154.32 kB │ gzip: 49.28 kB
+✓ built in 1.12s
+
+=== Kiểm thử giao diện React trên trình duyệt ===
+CHƯA KIỂM (máy chưa bật Chrome Remote Debugging nên agent không thể kết nối trình duyệt; sinh viên cần mở http://localhost:5173 kiểm tra thủ công theo hướng dẫn trước khi nộp).
 ```
+
+**Nhận xét phạm vi sửa:** Không có tệp nào bị sửa ngoài phạm vi đề bài; `cateringbox-order/database/init.sql` gốc và `sample-agent.diff` được giữ nguyên 100%, đồng thời `.env` và toàn bộ thư mục build/`node_modules` đều được `.gitignore` loại trừ hoàn toàn.
