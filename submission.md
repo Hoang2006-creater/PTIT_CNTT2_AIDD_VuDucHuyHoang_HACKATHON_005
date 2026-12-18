@@ -75,6 +75,64 @@ Ca 6 | Mong đợi: daily_limit giữ nguyên (60, 50, 40, 30, 40, 30); chỉ c�
          24 | menu_item_id=2 | Cong ty Kiem Thu 5 | 2026-12-18 | 50 | PENDING
 ```
 
+### Phần T02 – Lọc theo ngày giao và xác nhận đơn (đã chạy thật trên DB nạp sạch từ `database/init.sql`, `CATERINGBOX_TODAY=2026-12-16`)
+
+```shell
+# Ca 1: Lọc theo ngày 2026-12-18
+GET http://localhost:8080/api/orders?date=2026-12-18
+
+# Ca 2: Lọc kết hợp ngày 2026-12-18 và trạng thái PENDING
+GET http://localhost:8080/api/orders?date=2026-12-18&status=PENDING
+
+# Ca 3: Lọc ngày không hợp lệ (2026-13-01)
+GET http://localhost:8080/api/orders?date=2026-13-01
+
+# Ca 4: Xác nhận đơn #2 (PENDING, giao đúng TODAY 2026-12-16)
+POST http://localhost:8080/api/orders/2/confirm
+
+# Ca 5: Xác nhận lại đơn #2 (đã CONFIRMED)
+POST http://localhost:8080/api/orders/2/confirm
+
+# Ca 6a & 6b: Xác nhận đơn CANCELLED (#8) và DELIVERED (#11)
+POST http://localhost:8080/api/orders/8/confirm
+POST http://localhost:8080/api/orders/11/confirm
+
+# Ca 7: Xác nhận đơn không tồn tại (#999)
+POST http://localhost:8080/api/orders/999/confirm
+
+# Ca 8: Xác nhận đơn PENDING quá ngày giao (chèn tạm bản ghi delivery_date='2026-12-15', id=23, rồi xoá sau khi test)
+POST http://localhost:8080/api/orders/23/confirm
+```
+
+```text
+Ca 1  | Mong đợi: HTTP 200, danh sách ID [5, 6, 7, 8] tăng dần
+      | Thực tế : HTTP 200 | IDs=[5,6,7,8]
+
+Ca 2  | Mong đợi: HTTP 200, danh sách ID [5, 7] tăng dần
+      | Thực tế : HTTP 200 | IDs=[5,7]
+
+Ca 3  | Mong đợi: HTTP 400
+      | Thực tế : HTTP 400 | {"error":"date is not a valid calendar date"}
+
+Ca 4  | Mong đợi: HTTP 200, status=CONFIRMED
+      | Thực tế : HTTP 200 | {"order":{"id":2,"menuItem":{"id":2,"name":"Com suon nuong","unitPrice":50000,"dailyLimit":50},"companyName":"Cong ty Minh Long","deliveryDate":"2026-12-16","quantity":20,"unitPrice":50000,"baseAmount":1000000,"status":"CONFIRMED","modifyCount":0,"addedAmount":0,"lateMinutes":0,"serviceFee":0,"vatAmount":0,"totalAmount":0,"deliveredDate":null}}
+
+Ca 5  | Mong đợi: HTTP 409
+      | Thực tế : HTTP 409 | {"error":"Only PENDING orders can be confirmed"}
+
+Ca 6a | Mong đợi: HTTP 409 (CANCELLED)
+      | Thực tế : HTTP 409 | {"error":"Only PENDING orders can be confirmed"}
+
+Ca 6b | Mong đợi: HTTP 409 (DELIVERED)
+      | Thực tế : HTTP 409 | {"error":"Only PENDING orders can be confirmed"}
+
+Ca 7  | Mong đợi: HTTP 404
+      | Thực tế : HTTP 404 | {"error":"Order not found"}
+
+Ca 8  | Mong đợi: HTTP 409 (PENDING quá ngày giao)
+      | Thực tế : TempOrderId=23 | HTTP 409 | {"error":"The delivery date has passed"}
+```
+
 ---
 
 ## 3. Bằng chứng chạy thật – mục 4.2 (Tăng suất và lịch sử)

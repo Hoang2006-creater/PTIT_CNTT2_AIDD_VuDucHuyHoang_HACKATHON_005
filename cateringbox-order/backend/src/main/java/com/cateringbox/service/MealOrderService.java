@@ -53,7 +53,7 @@ public class MealOrderService {
     return menuItemRepository.findAllByOrderByIdAsc();
   }
 
-  public List<MealOrder> listOrders(String statusFilter) {
+  public List<MealOrder> listOrders(String statusFilter, String dateFilter) {
     OrderStatus status = null;
     if (statusFilter != null && !statusFilter.isEmpty()) {
       try {
@@ -62,13 +62,39 @@ public class MealOrderService {
         throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid status filter");
       }
     }
-
-    List<MealOrder> orders = mealOrderRepository.findAllByOrderByIdAsc();
-    if (status != null) {
-      final OrderStatus targetStatus = status;
-      orders = orders.stream().filter(o -> o.getStatus() == targetStatus).toList();
+    LocalDate deliveryDate = null;
+    if (dateFilter != null && !dateFilter.isEmpty()) {
+      deliveryDate = parseStrictDate(dateFilter, "date");
     }
-    return orders;
+
+    if (deliveryDate != null && status != null) {
+      return mealOrderRepository.findByDeliveryDateAndStatusOrderByIdAsc(deliveryDate, status);
+    }
+    if (deliveryDate != null) {
+      return mealOrderRepository.findByDeliveryDateOrderByIdAsc(deliveryDate);
+    }
+    if (status != null) {
+      return mealOrderRepository.findByStatusOrderByIdAsc(status);
+    }
+    return mealOrderRepository.findAllByOrderByIdAsc();
+  }
+
+  private MealOrder findOrder(Long orderId) {
+    return mealOrderRepository.findById(orderId)
+        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Order not found"));
+  }
+
+  @Transactional
+  public MealOrder confirmOrder(Long orderId) {
+    MealOrder order = findOrder(orderId);
+    if (order.getStatus() != OrderStatus.PENDING) {
+      throw new ApiException(HttpStatus.CONFLICT, "Only PENDING orders can be confirmed");
+    }
+    if (order.getDeliveryDate().isBefore(getToday())) {
+      throw new ApiException(HttpStatus.CONFLICT, "The delivery date has passed");
+    }
+    order.setStatus(OrderStatus.CONFIRMED);
+    return mealOrderRepository.save(order);
   }
 
   public int calculateRemainingBoxes(MenuItem menuItem, LocalDate deliveryDate) {
