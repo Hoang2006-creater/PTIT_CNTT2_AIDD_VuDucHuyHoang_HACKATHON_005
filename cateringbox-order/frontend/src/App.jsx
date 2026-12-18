@@ -3,6 +3,7 @@ import {
   changeOrderQuantity,
   confirmOrder,
   createOrder,
+  deliverOrder,
   fetchHealth,
   fetchMenuItems,
   fetchOrderDetail,
@@ -32,6 +33,13 @@ function estimateAddedFee(unitPrice, addedQuantity) {
   return Math.round(unitPrice * fullBoxes + unitPrice * 0.9 * discountedBoxes);
 }
 
+function estimateDeliveryTotals(subtotal, lateMinutes) {
+  const safeLate = Number.isInteger(lateMinutes) && lateMinutes >= 0 ? lateMinutes : 0;
+  const serviceFee = safeLate >= 30 ? 0 : Math.min(Math.ceil((subtotal * 0.05) / 1000) * 1000, 150000);
+  const vatAmount = Math.round(((subtotal + serviceFee) * 0.08) / 1000) * 1000;
+  return { subtotal, serviceFee, vatAmount, totalAmount: subtotal + serviceFee + vatAmount };
+}
+
 export default function App() {
   const [today, setToday] = useState("...");
   const [menuItems, setMenuItems] = useState([]);
@@ -42,6 +50,8 @@ export default function App() {
   const [editingOrder, setEditingOrder] = useState(null);
   const [newQuantityInput, setNewQuantityInput] = useState("");
   const [historyDetail, setHistoryDetail] = useState(null);
+  const [deliveringOrder, setDeliveringOrder] = useState(null);
+  const [lateMinutesInput, setLateMinutesInput] = useState("0");
 
   async function refreshList(nextFilters = filters) {
     try {
@@ -94,6 +104,34 @@ export default function App() {
   const canOpenIncrease = (order) =>
     order.status === "PENDING" || order.status === "CONFIRMED";
 
+  const canDeliver = (order) =>
+    order.status === "CONFIRMED" && today !== "..." && order.deliveryDate === today;
+
+  function openDeliverForm(order) {
+    setDeliveringOrder(order);
+    setLateMinutesInput("0");
+    setBanner(null);
+  }
+
+  async function handleDeliverSubmit(event) {
+    event.preventDefault();
+    if (!deliveringOrder) return;
+    const parsedLate = lateMinutesInput === "" ? 0 : Number(lateMinutesInput);
+    try {
+      const data = await deliverOrder(deliveringOrder.id, parsedLate);
+      const o = data.order;
+      setBanner({
+        type: "ok",
+        text: `Đã giao đơn #${o.id} ngày ${o.deliveredDate} · Phí DV: ${money(o.serviceFee)} · VAT: ${money(o.vatAmount)} · Tổng: ${money(o.totalAmount)}`,
+      });
+      setDeliveringOrder(null);
+      setLateMinutesInput("0");
+      await refreshList(filters);
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
   function openIncreaseForm(order) {
     setEditingOrder(order);
     setNewQuantityInput(String(order.quantity + 1));
@@ -136,6 +174,13 @@ export default function App() {
   const previewFee = editingOrder
     ? estimateAddedFee(editingOrder.unitPrice, previewAddedBoxes)
     : 0;
+
+  const deliverPreview = deliveringOrder
+    ? estimateDeliveryTotals(
+        deliveringOrder.baseAmount + deliveringOrder.addedAmount,
+        lateMinutesInput === "" ? 0 : Number(lateMinutesInput)
+      )
+    : null;
 
   return (
     <div>
@@ -193,7 +238,7 @@ export default function App() {
         <table>
           <thead>
             <tr>
-              <th>ID</th><th>Món</th><th>Công ty</th><th>Ngày giao</th><th>Số suất</th><th>Tiền suất + tăng suất</th><th>Trạng thái</th><th>Thao tác</th>
+              <th>ID</th><th>Món</th><th>Công ty</th><th>Ngày giao</th><th>Số suất</th><th>Tạm tính</th><th>Chi tiết giao / Tổng tiền</th><th>Trạng thái</th><th>Thao tác</th>
             </tr>
           </thead>
           <tbody>
@@ -205,6 +250,17 @@ export default function App() {
                 <td>{order.deliveryDate}</td>
                 <td>{order.quantity}</td>
                 <td>{money(order.baseAmount + order.addedAmount)}</td>
+                <td>
+                  {order.status === "DELIVERED" ? (
+                    <div style={{ fontSize: "12px", lineHeight: 1.4 }}>
+                      <div>Phí DV: {money(order.serviceFee)} · VAT: {money(order.vatAmount)}</div>
+                      <div><strong>Tổng: {money(order.totalAmount)}</strong></div>
+                      <div>Ngày giao: {order.deliveredDate} (trễ {order.lateMinutes} phút)</div>
+                    </div>
+                  ) : (
+                    "—"
+                  )}
+                </td>
                 <td>{STATUS_LABELS[order.status] || order.status}</td>
                 <td className="actions-cell">
                   {canConfirm(order) && (
@@ -217,6 +273,11 @@ export default function App() {
                       Tăng suất
                     </button>
                   )}
+                  {canDeliver(order) && (
+                    <button type="button" onClick={() => openDeliverForm(order)}>
+                      Giao đơn
+                    </button>
+                  )}
                   <button type="button" className="secondary" onClick={() => handleViewHistory(order.id)}>
                     Xem lịch sử
                   </button>
@@ -226,6 +287,34 @@ export default function App() {
           </tbody>
         </table>
       </div>
+
+      {deliveringOrder && deliverPreview && (
+        <div className="card">
+          <h3>Giao đơn #{deliveringOrder.id} – {deliveringOrder.companyName}</h3>
+          <div className="meta">
+            Món: {deliveringOrder.menuItem?.name} · Ngày giao thực tế: {today} · Tạm tính: {money(deliverPreview.subtotal)}
+          </div>
+          <form className="filter-row" onSubmit={handleDeliverSubmit}>
+            <label>
+              Số phút giao trễ{" "}
+              <input
+                type="number"
+                min="0"
+                step="1"
+                value={lateMinutesInput}
+                onChange={(e) => setLateMinutesInput(e.target.value)}
+              />
+            </label>
+            <span>
+              Phí DV: <strong>{money(deliverPreview.serviceFee)}</strong> · VAT: <strong>{money(deliverPreview.vatAmount)}</strong> · Tổng tiền: <strong>{money(deliverPreview.totalAmount)}</strong>
+            </span>
+            <button type="submit">Xác nhận giao đơn</button>
+            <button type="button" className="secondary" onClick={() => setDeliveringOrder(null)}>
+              Đóng
+            </button>
+          </form>
+        </div>
+      )}
 
       {editingOrder && (
         <div className="card">

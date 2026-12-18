@@ -277,4 +277,69 @@ class MealOrderServiceTest {
     ApiException ex = assertThrows(ApiException.class, () -> mealOrderService.changeQuantity(21L, new IntNode(41)));
     assertEquals(HttpStatus.BAD_REQUEST, ex.getStatus());
   }
+
+  @Test
+  void calculateServiceFee_andVat_roundingBoundariesAndCap() {
+    // Order #1: subtotal=1350000, late=0 -> fee=68000, vat=113000, total=1531000
+    assertEquals(68000, MealOrderService.calculateServiceFee(1350000, 0));
+    assertEquals(113000, MealOrderService.calculateVatAmount(1350000, 68000));
+
+    // Late 29 still pays fee; late 30 is free
+    assertEquals(68000, MealOrderService.calculateServiceFee(1350000, 29));
+    assertEquals(0, MealOrderService.calculateServiceFee(1350000, 30));
+
+    // Rounding up to nearest 1000: 1224000 * 5% = 61200 -> 62000
+    assertEquals(62000, MealOrderService.calculateServiceFee(1224000, 0));
+
+    // Service fee cap: 3200000 * 5% = 160000 -> capped at 150000
+    assertEquals(150000, MealOrderService.calculateServiceFee(3200000, 0));
+
+    // VAT 500 VND HALF_UP boundary: 506250 * 8% = 40500 -> 41000; 506200 * 8% = 40496 -> 40000
+    assertEquals(41000, MealOrderService.calculateVatAmount(506250, 0));
+    assertEquals(40000, MealOrderService.calculateVatAmount(506200, 0));
+  }
+
+  @Test
+  void deliverOrder_confirmedToday_defaultsLateMinutesTo0AndSavesTotals() {
+    MealOrder order = buildOrder(1L, OrderStatus.CONFIRMED, LocalDate.of(2026, 12, 16));
+    order.setBaseAmount(1350000);
+    order.setAddedAmount(0);
+    when(mealOrderRepository.findById(1L)).thenReturn(Optional.of(order));
+    when(mealOrderRepository.save(any(MealOrder.class))).thenAnswer(inv -> inv.getArgument(0));
+
+    MealOrder delivered = mealOrderService.deliverOrder(1L, null);
+    assertEquals(OrderStatus.DELIVERED, delivered.getStatus());
+    assertEquals(0, delivered.getLateMinutes());
+    assertEquals(68000, delivered.getServiceFee());
+    assertEquals(113000, delivered.getVatAmount());
+    assertEquals(1531000, delivered.getTotalAmount());
+    assertEquals(LocalDate.of(2026, 12, 16), delivered.getDeliveredDate());
+  }
+
+  @Test
+  void deliverOrder_invalidLateMinutes_throws400() {
+    ApiException ex1 = assertThrows(ApiException.class, () -> mealOrderService.deliverOrder(1L, new IntNode(-1)));
+    ApiException ex2 = assertThrows(ApiException.class, () -> mealOrderService.deliverOrder(1L, new DecimalNode(new BigDecimal("1.5"))));
+    ApiException ex3 = assertThrows(ApiException.class, () -> mealOrderService.deliverOrder(1L, new TextNode("10")));
+    assertEquals(HttpStatus.BAD_REQUEST, ex1.getStatus());
+    assertEquals(HttpStatus.BAD_REQUEST, ex2.getStatus());
+    assertEquals(HttpStatus.BAD_REQUEST, ex3.getStatus());
+  }
+
+  @Test
+  void deliverOrder_wrongStatusOrWrongDateOrNotFound() {
+    MealOrder pending = buildOrder(2L, OrderStatus.PENDING, LocalDate.of(2026, 12, 16));
+    when(mealOrderRepository.findById(2L)).thenReturn(Optional.of(pending));
+    assertEquals(HttpStatus.CONFLICT,
+        assertThrows(ApiException.class, () -> mealOrderService.deliverOrder(2L, new IntNode(0))).getStatus());
+
+    MealOrder future = buildOrder(3L, OrderStatus.CONFIRMED, LocalDate.of(2026, 12, 17));
+    when(mealOrderRepository.findById(3L)).thenReturn(Optional.of(future));
+    assertEquals(HttpStatus.CONFLICT,
+        assertThrows(ApiException.class, () -> mealOrderService.deliverOrder(3L, new IntNode(0))).getStatus());
+
+    when(mealOrderRepository.findById(999L)).thenReturn(Optional.empty());
+    assertEquals(HttpStatus.NOT_FOUND,
+        assertThrows(ApiException.class, () -> mealOrderService.deliverOrder(999L, new IntNode(0))).getStatus());
+  }
 }

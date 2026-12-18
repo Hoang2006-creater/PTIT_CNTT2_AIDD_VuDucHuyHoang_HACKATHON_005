@@ -236,6 +236,63 @@ Thực tế : HTTP 409 | {"error":"Kitchen cutoff passed for tomorrow's delivery
           GET /api/orders/3 -> qty=25, mod=0, added=0, histCount=0
 ```
 
+### Phần T04 – Giao đơn, phí dịch vụ và VAT (đã chạy thật trên DB nạp sạch từ `database/init.sql`, `CATERINGBOX_TODAY=2026-12-16`)
+
+```shell
+# Ca 1: Đơn #1 (CONFIRMED, 2026-12-16, subtotal=1350000), giao đúng giờ (lateMinutes=0)
+POST http://localhost:8080/api/orders/1/deliver    Body: {"lateMinutes":0}
+
+# Ca 2: Thử giao lại, xác nhận, tăng suất đơn #1 sau khi đã DELIVERED
+POST http://localhost:8080/api/orders/1/deliver    Body: {"lateMinutes":0}
+POST http://localhost:8080/api/orders/1/confirm
+POST http://localhost:8080/api/orders/1/quantity   Body: {"newQuantity":35}
+
+# Ca 3: Đơn #20 (CONFIRMED, 2026-12-16, subtotal=1100000), giao trễ 30 phút (miễn phí dịch vụ)
+POST http://localhost:8080/api/orders/20/deliver   Body: {"lateMinutes":30}
+
+# Ca 4: Các ca lỗi (PENDING #2, chưa tới ngày #3, không tồn tại #999, lateMinutes sai)
+POST http://localhost:8080/api/orders/2/deliver    Body: {"lateMinutes":0}
+POST http://localhost:8080/api/orders/3/deliver    Body: {"lateMinutes":0}
+POST http://localhost:8080/api/orders/999/deliver  Body: {"lateMinutes":0}
+POST http://localhost:8080/api/orders/2/deliver    Body: {"lateMinutes":-1} | {"lateMinutes":1.5} | {"lateMinutes":"abc"}
+
+# Ca 5: Fixture tạm ngày 2026-12-16 (chèn tạm vào MySQL rồi xoá sau khi test, không sửa init.sql)
+# - Fixture late=29 (base=1000000)
+# - Fixture subtotal=1224000 (late=0 -> 5%=61200 làm tròn lên 62000)
+# - Fixture subtotal=3200000 (late=0 -> 5%=160000 chạm trần 150000)
+# - Fixture VAT 500 VND (base=506250, late=30 -> 8%=40500 làm tròn lên 41000 theo HALF_UP)
+
+# Ca 6: Kiểm tra dữ liệu đã lưu trong MySQL qua GET /api/orders/1
+GET  http://localhost:8080/api/orders/1
+```
+
+```text
+Ca 1 | Thực tế: HTTP 200 | status=DELIVERED, late=0, fee=68000, vat=113000, total=1531000, deliveredDate=2026-12-16
+
+Ca 2 | Thực tế:
+       deliver again  -> HTTP 409 | {"error":"Only CONFIRMED orders can be delivered"}
+       confirm        -> HTTP 409 | {"error":"Only PENDING orders can be confirmed"}
+       changeQuantity -> HTTP 409 | {"error":"Only PENDING or CONFIRMED orders can be changed"}
+
+Ca 3 | Thực tế: HTTP 200 | status=DELIVERED, late=30, fee=0, vat=88000, total=1188000, deliveredDate=2026-12-16
+
+Ca 4 | Thực tế:
+       PENDING #2     -> HTTP 409 | {"error":"Only CONFIRMED orders can be delivered"}
+       future #3      -> HTTP 409 | {"error":"Orders can only be delivered on their delivery date"}
+       not found #999 -> HTTP 404 | {"error":"Order not found"}
+       late=-1        -> HTTP 400 | {"error":"lateMinutes must be a non-negative integer"}
+       late=1.5       -> HTTP 400 | {"error":"lateMinutes must be a non-negative integer"}
+       late="abc"     -> HTTP 400 | {"error":"lateMinutes must be a non-negative integer"}
+
+Ca 5 | Thực tế:
+       Fixture late=29 (base=1000000)       -> HTTP 200 | fee=50000, vat=84000, total=1134000
+       Fixture subtotal=1224000             -> HTTP 200 | fee=62000, vat=103000, total=1389000
+       Fixture subtotal=3200000 (cap)       -> HTTP 200 | fee=150000, vat=268000, total=3618000
+       Fixture VAT 500 (506250*8%=40500)    -> HTTP 200 | fee=0, vat=41000, total=547250
+
+Ca 6 | Thực tế: HTTP 200 | id=1, status=DELIVERED, fee=68000, vat=113000, total=1531000, deliveredDate=2026-12-16
+```
+
 ---
 
 ## 5. Phản biện mã agent – mục 4.4 (`sample-agent.diff`)

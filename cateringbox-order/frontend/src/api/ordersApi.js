@@ -53,3 +53,13 @@ export async function changeOrderQuantity(orderId, newQuantity) {
     })
   );
 }
+
+export async function deliverOrder(orderId, lateMinutes = 0) {
+  return parseResponse(
+    await fetch(`/api/orders/${orderId}/deliver`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lateMinutes }),
+    })
+  );
+}

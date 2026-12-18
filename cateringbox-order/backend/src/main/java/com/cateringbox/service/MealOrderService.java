@@ -27,7 +27,12 @@ public class MealOrderService {
   public static final int MAX_MODIFY_COUNT = 2;
   public static final int MAX_ADDED_BOXES = 30;
   public static final int FULL_PRICE_ADDED_BOXES = 10;
+  public static final int LATE_FREE_SERVICE_THRESHOLD = 30;
+  public static final int SERVICE_FEE_CAP = 150000;
   private static final BigDecimal DISCOUNTED_ADDED_RATE = new BigDecimal("0.9");
+  private static final BigDecimal SERVICE_FEE_RATE = new BigDecimal("0.05");
+  private static final BigDecimal VAT_RATE = new BigDecimal("0.08");
+  private static final BigDecimal THOUSAND = BigDecimal.valueOf(1000);
   private static final List<OrderStatus> CAPACITY_HOLDING_STATUSES =
       List.of(OrderStatus.PENDING, OrderStatus.CONFIRMED, OrderStatus.DELIVERED);
 
@@ -231,6 +236,66 @@ public class MealOrderService {
     order.setUnitPrice(menuItem.getUnitPrice());
     order.setBaseAmount(quantity * menuItem.getUnitPrice());
     order.setStatus(OrderStatus.PENDING);
+    return mealOrderRepository.save(order);
+  }
+
+  public static int calculateServiceFee(int subtotal, int lateMinutes) {
+    if (lateMinutes >= LATE_FREE_SERVICE_THRESHOLD) {
+      return 0;
+    }
+    int roundedUp = BigDecimal.valueOf(subtotal)
+        .multiply(SERVICE_FEE_RATE)
+        .divide(THOUSAND, 0, RoundingMode.CEILING)
+        .multiply(THOUSAND)
+        .intValueExact();
+    return Math.min(roundedUp, SERVICE_FEE_CAP);
+  }
+
+  public static int calculateVatAmount(int subtotal, int serviceFee) {
+    return BigDecimal.valueOf((long) subtotal + serviceFee)
+        .multiply(VAT_RATE)
+        .divide(THOUSAND, 0, RoundingMode.HALF_UP)
+        .multiply(THOUSAND)
+        .intValueExact();
+  }
+
+  private int parseOptionalNonNegativeInteger(JsonNode node, String fieldName) {
+    if (node == null || node.isNull()) {
+      return 0;
+    }
+    if (!node.isIntegralNumber() || !node.canConvertToInt()) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, fieldName + " must be a non-negative integer");
+    }
+    int value = node.intValue();
+    if (value < 0) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, fieldName + " must be a non-negative integer");
+    }
+    return value;
+  }
+
+  @Transactional
+  public MealOrder deliverOrder(Long orderId, JsonNode lateMinutesNode) {
+    int lateMinutes = parseOptionalNonNegativeInteger(lateMinutesNode, "lateMinutes");
+    MealOrder order = findOrder(orderId);
+    if (order.getStatus() != OrderStatus.CONFIRMED) {
+      throw new ApiException(HttpStatus.CONFLICT, "Only CONFIRMED orders can be delivered");
+    }
+    LocalDate today = getToday();
+    if (!order.getDeliveryDate().equals(today)) {
+      throw new ApiException(HttpStatus.CONFLICT, "Orders can only be delivered on their delivery date");
+    }
+
+    int subtotal = order.getBaseAmount() + order.getAddedAmount();
+    int serviceFee = calculateServiceFee(subtotal, lateMinutes);
+    int vatAmount = calculateVatAmount(subtotal, serviceFee);
+    int totalAmount = subtotal + serviceFee + vatAmount;
+
+    order.setLateMinutes(lateMinutes);
+    order.setServiceFee(serviceFee);
+    order.setVatAmount(vatAmount);
+    order.setTotalAmount(totalAmount);
+    order.setDeliveredDate(today);
+    order.setStatus(OrderStatus.DELIVERED);
     return mealOrderRepository.save(order);
   }
 }
