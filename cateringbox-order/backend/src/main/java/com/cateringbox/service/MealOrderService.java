@@ -13,10 +13,13 @@ import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class MealOrderService {
   public static final int MIN_ORDER_QUANTITY = 5;
+  private static final List<OrderStatus> CAPACITY_HOLDING_STATUSES =
+      List.of(OrderStatus.PENDING, OrderStatus.CONFIRMED, OrderStatus.DELIVERED);
 
   private final MealOrderRepository mealOrderRepository;
   private final MenuItemRepository menuItemRepository;
@@ -68,6 +71,13 @@ public class MealOrderService {
     return orders;
   }
 
+  public int calculateRemainingBoxes(MenuItem menuItem, LocalDate deliveryDate) {
+    int usedBoxes = mealOrderRepository.sumQuantityByMenuItemIdAndDeliveryDateAndStatusIn(
+        menuItem.getId(), deliveryDate, CAPACITY_HOLDING_STATUSES);
+    return Math.max(0, menuItem.getDailyLimit() - usedBoxes);
+  }
+
+  @Transactional
   public MealOrder createOrder(CreateOrderRequest request) {
     if (request == null || request.getCompanyName() == null || request.getCompanyName().isBlank()) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "companyName is required");
@@ -75,8 +85,6 @@ public class MealOrderService {
     if (request.getMenuItemId() == null) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "menuItemId is required");
     }
-    MenuItem menuItem = menuItemRepository.findById(request.getMenuItemId())
-        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Menu item not found"));
     LocalDate deliveryDate = parseStrictDate(request.getDeliveryDate(), "deliveryDate");
     if (!deliveryDate.isAfter(getToday())) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "deliveryDate must be after today");
@@ -84,6 +92,14 @@ public class MealOrderService {
     Integer quantity = request.getQuantity();
     if (quantity == null || quantity < MIN_ORDER_QUANTITY) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "quantity must be a whole number >= 5");
+    }
+    MenuItem menuItem = menuItemRepository.findByIdForUpdate(request.getMenuItemId())
+        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Menu item not found"));
+    int remainingBoxes = calculateRemainingBoxes(menuItem, deliveryDate);
+    if (quantity > remainingBoxes) {
+      throw new ApiException(
+          HttpStatus.CONFLICT,
+          "Not enough boxes left for this menu item on that day (remaining: " + remainingBoxes + ")");
     }
 
     MealOrder order = new MealOrder();
