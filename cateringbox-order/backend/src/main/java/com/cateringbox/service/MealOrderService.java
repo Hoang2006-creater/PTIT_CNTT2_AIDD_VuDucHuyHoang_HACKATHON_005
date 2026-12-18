@@ -1,6 +1,7 @@
 package com.cateringbox.service;
 
 import com.cateringbox.dto.CreateOrderRequest;
+import com.cateringbox.dto.DailyReportResponse;
 import com.cateringbox.exception.ApiException;
 import com.cateringbox.model.MealOrder;
 import com.cateringbox.model.MenuItem;
@@ -297,5 +298,37 @@ public class MealOrderService {
     order.setDeliveredDate(today);
     order.setStatus(OrderStatus.DELIVERED);
     return mealOrderRepository.save(order);
+  }
+
+  public static int calculateOccupancyRate(int deliveredQuantity, int totalDailyCapacity) {
+    if (totalDailyCapacity <= 0 || deliveredQuantity <= 0) {
+      return 0;
+    }
+    return BigDecimal.valueOf(deliveredQuantity)
+        .multiply(BigDecimal.valueOf(100))
+        .divide(BigDecimal.valueOf(totalDailyCapacity), 0, RoundingMode.HALF_UP)
+        .intValueExact();
+  }
+
+  public DailyReportResponse getDailyReport(String rawDate) {
+    LocalDate date = parseStrictDate(rawDate, "date");
+    List<MealOrder> deliveredOrders =
+        mealOrderRepository.findByDeliveryDateAndStatusOrderByIdAsc(date, OrderStatus.DELIVERED);
+
+    int deliveredOrderCount = deliveredOrders.size();
+    int deliveredQuantity = deliveredOrders.stream().mapToInt(MealOrder::getQuantity).sum();
+    int revenue = deliveredOrders.stream().mapToInt(MealOrder::getTotalAmount).sum();
+    int totalDailyCapacity = menuItemRepository.findAllByOrderByIdAsc().stream()
+        .mapToInt(MenuItem::getDailyLimit)
+        .sum();
+    int occupancyRate = calculateOccupancyRate(deliveredQuantity, totalDailyCapacity);
+
+    return new DailyReportResponse(
+        date.toString(),
+        deliveredOrderCount,
+        deliveredQuantity,
+        totalDailyCapacity,
+        occupancyRate,
+        revenue);
   }
 }

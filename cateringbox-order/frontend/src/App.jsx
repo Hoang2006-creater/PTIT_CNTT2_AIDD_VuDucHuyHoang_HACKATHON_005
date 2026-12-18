@@ -4,6 +4,7 @@ import {
   confirmOrder,
   createOrder,
   deliverOrder,
+  fetchDailyReport,
   fetchHealth,
   fetchMenuItems,
   fetchOrderDetail,
@@ -52,6 +53,9 @@ export default function App() {
   const [historyDetail, setHistoryDetail] = useState(null);
   const [deliveringOrder, setDeliveringOrder] = useState(null);
   const [lateMinutesInput, setLateMinutesInput] = useState("0");
+  const [reportDate, setReportDate] = useState("2026-12-15");
+  const [reportData, setReportData] = useState(null);
+  const [reportError, setReportError] = useState(null);
 
   async function refreshList(nextFilters = filters) {
     try {
@@ -127,9 +131,28 @@ export default function App() {
       setDeliveringOrder(null);
       setLateMinutesInput("0");
       await refreshList(filters);
+      if (reportData && reportData.date === o.deliveryDate) {
+        await loadDailyReport(reportData.date);
+      }
     } catch (err) {
       setBanner({ type: "err", text: err.message });
     }
+  }
+
+  async function loadDailyReport(targetDate = reportDate) {
+    setReportError(null);
+    try {
+      const data = await fetchDailyReport(targetDate);
+      setReportData(data);
+    } catch (err) {
+      setReportData(null);
+      setReportError(err.message);
+    }
+  }
+
+  function handleReportSubmit(event) {
+    event.preventDefault();
+    loadDailyReport(reportDate);
   }
 
   function openIncreaseForm(order) {
@@ -389,6 +412,57 @@ export default function App() {
           )}
         </div>
       )}
+
+      <div className="card">
+        <h3>Báo cáo theo ngày giao</h3>
+        <form className="filter-row" onSubmit={handleReportSubmit}>
+          <label>
+            Ngày giao{" "}
+            <input
+              type="date"
+              value={reportDate}
+              onChange={(e) => setReportDate(e.target.value)}
+            />
+          </label>
+          <button type="submit">Xem báo cáo</button>
+        </form>
+
+        {reportError && <div className="banner err">{reportError}</div>}
+
+        {reportData && (
+          <div>
+            {reportData.deliveredOrderCount === 0 && (
+              <div className="meta">Không có đơn đã giao nào trong ngày {reportData.date}.</div>
+            )}
+            <div className="report-grid">
+              <div className="report-box">
+                <div className="meta">Số đơn đã giao</div>
+                <div className="report-value">{reportData.deliveredOrderCount}</div>
+              </div>
+              <div className="report-box">
+                <div className="meta">Tổng số suất đã giao</div>
+                <div className="report-value">
+                  {reportData.deliveredQuantity} / {reportData.totalDailyCapacity}
+                </div>
+              </div>
+              <div className="report-box">
+                <div className="meta">Tỷ lệ lấp đầy</div>
+                <div className="report-value">{reportData.occupancyRate}%</div>
+                <div className="progress-track">
+                  <div
+                    className="progress-fill"
+                    style={{ width: `${Math.min(reportData.occupancyRate, 100)}%` }}
+                  />
+                </div>
+              </div>
+              <div className="report-box">
+                <div className="meta">Tổng doanh thu</div>
+                <div className="report-value">{money(reportData.revenue)}</div>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

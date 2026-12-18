@@ -63,3 +63,10 @@ export async function deliverOrder(orderId, lateMinutes = 0) {
     })
   );
 }
+
+export async function fetchDailyReport(date) {
+  const params = new URLSearchParams();
+  if (date) params.set("date", date);
+  const query = params.toString();
+  return parseResponse(await fetch(`/api/reports/daily${query ? `?${query}` : ""}`));
+}

@@ -293,6 +293,50 @@ Ca 5 | Thực tế:
 Ca 6 | Thực tế: HTTP 200 | id=1, status=DELIVERED, fee=68000, vat=113000, total=1531000, deliveredDate=2026-12-16
 ```
 
+### Phần T05 – Báo cáo theo ngày giao (đã chạy thật trên DB nạp sạch từ `database/init.sql`, `CATERINGBOX_TODAY=2026-12-16`)
+
+```shell
+# Ca 1: Ngày 2026-12-15 (4 đơn DELIVERED #12, #13, #14, #16; bỏ qua #15 CANCELLED)
+GET http://localhost:8080/api/reports/daily?date=2026-12-15
+
+# Ca 2: Ngày 2026-12-14 (1 đơn DELIVERED #11)
+GET http://localhost:8080/api/reports/daily?date=2026-12-14
+
+# Ca 3: Ngày 2026-12-20 (chưa có đơn DELIVERED)
+GET http://localhost:8080/api/reports/daily?date=2026-12-20
+
+# Ca 4: Thiếu date và date sai (2026-13-01)
+GET http://localhost:8080/api/reports/daily
+GET http://localhost:8080/api/reports/daily?date=2026-13-01
+
+# Ca 5: Giao đơn #1 (late=0) và #20 (late=30) ngày 2026-12-16 rồi xem báo cáo ngày 2026-12-16
+GET  http://localhost:8080/api/reports/daily?date=2026-12-16
+POST http://localhost:8080/api/orders/1/deliver  Body: {"lateMinutes":0}
+POST http://localhost:8080/api/orders/20/deliver Body: {"lateMinutes":30}
+GET  http://localhost:8080/api/reports/daily?date=2026-12-16
+
+# Ca 6: Kiểm tra mẫu số động (tạm chỉnh daily_limit món #6 = 20 -> tổng sức chứa = 240) & làm tròn HALF_UP 90/240 = 37.5% -> 38% (khôi phục sau test)
+GET http://localhost:8080/api/reports/daily?date=2026-12-12
+```
+
+```text
+Ca 1 | Thực tế: HTTP 200 | {"date":"2026-12-15","deliveredOrderCount":4,"deliveredQuantity":100,"totalDailyCapacity":250,"occupancyRate":40,"revenue":5338000}
+
+Ca 2 | Thực tế: HTTP 200 | {"date":"2026-12-14","deliveredOrderCount":1,"deliveredQuantity":25,"totalDailyCapacity":250,"occupancyRate":10,"revenue":1361000}
+
+Ca 3 | Thực tế: HTTP 200 | {"date":"2026-12-20","deliveredOrderCount":0,"deliveredQuantity":0,"totalDailyCapacity":250,"occupancyRate":0,"revenue":0}
+
+Ca 4 | Thực tế:
+       missing -> HTTP 400 | {"error":"date must be a valid YYYY-MM-DD date"}
+       invalid -> HTTP 400 | {"error":"date is not a valid calendar date"}
+
+Ca 5 | Thực tế:
+       Before deliver -> HTTP 200 | {"date":"2026-12-16","deliveredOrderCount":0,"deliveredQuantity":0,"totalDailyCapacity":250,"occupancyRate":0,"revenue":0}
+       After deliver  -> HTTP 200 | {"date":"2026-12-16","deliveredOrderCount":2,"deliveredQuantity":50,"totalDailyCapacity":250,"occupancyRate":20,"revenue":2719000}
+
+Ca 6 | Thực tế: HTTP 200 | {"date":"2026-12-12","deliveredOrderCount":1,"deliveredQuantity":90,"totalDailyCapacity":240,"occupancyRate":38,"revenue":4536000}
+```
+
 ---
 
 ## 5. Phản biện mã agent – mục 4.4 (`sample-agent.diff`)

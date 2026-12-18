@@ -10,6 +10,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.cateringbox.dto.CreateOrderRequest;
+import com.cateringbox.dto.DailyReportResponse;
 import com.cateringbox.exception.ApiException;
 import com.cateringbox.model.MealOrder;
 import com.cateringbox.model.MenuItem;
@@ -341,5 +342,44 @@ class MealOrderServiceTest {
     when(mealOrderRepository.findById(999L)).thenReturn(Optional.empty());
     assertEquals(HttpStatus.NOT_FOUND,
         assertThrows(ApiException.class, () -> mealOrderService.deliverOrder(999L, new IntNode(0))).getStatus());
+  }
+
+  @Test
+  void calculateOccupancyRate_halfUpAndZeroCapacitySafe() {
+    // 90 / 240 = 37.5% -> 38%
+    assertEquals(38, MealOrderService.calculateOccupancyRate(90, 240));
+    assertEquals(40, MealOrderService.calculateOccupancyRate(100, 250));
+    assertEquals(0, MealOrderService.calculateOccupancyRate(0, 250));
+    assertEquals(0, MealOrderService.calculateOccupancyRate(50, 0));
+  }
+
+  @Test
+  void getDailyReport_usesDynamicCapacityAndOnlyDeliveredOrders() {
+    LocalDate date = LocalDate.of(2026, 12, 15);
+    MealOrder d1 = buildOrder(12L, OrderStatus.DELIVERED, date);
+    d1.setQuantity(90);
+    d1.setTotalAmount(4000000);
+    when(mealOrderRepository.findByDeliveryDateAndStatusOrderByIdAsc(date, OrderStatus.DELIVERED))
+        .thenReturn(List.of(d1));
+    when(menuItemRepository.findAllByOrderByIdAsc())
+        .thenReturn(List.of(
+            buildMenuItem(1L, "A", 45000, 100),
+            buildMenuItem(2L, "B", 50000, 140)));
+
+    DailyReportResponse report = mealOrderService.getDailyReport("2026-12-15");
+    assertEquals("2026-12-15", report.getDate());
+    assertEquals(1, report.getDeliveredOrderCount());
+    assertEquals(90, report.getDeliveredQuantity());
+    assertEquals(240, report.getTotalDailyCapacity());
+    assertEquals(38, report.getOccupancyRate());
+    assertEquals(4000000, report.getRevenue());
+  }
+
+  @Test
+  void getDailyReport_missingOrInvalidDate_throws400() {
+    assertEquals(HttpStatus.BAD_REQUEST,
+        assertThrows(ApiException.class, () -> mealOrderService.getDailyReport(null)).getStatus());
+    assertEquals(HttpStatus.BAD_REQUEST,
+        assertThrows(ApiException.class, () -> mealOrderService.getDailyReport("2026-13-01")).getStatus());
   }
 }
