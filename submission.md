@@ -1,11 +1,11 @@
 # PHIẾU NỘP BÀI – HACKATHON 01
 
 - **Mã đề:** 05
-- **Họ và tên:**
-- **Lớp:**
-- **Link repository GitHub:**
+- **Họ và tên:Vũ Đức Huy Hoàng
+- **Lớp:HN-CNTT2
+- **Link repository GitHub:https://github.com/Hoang2006-creater/PTIT_CNTT2_AIDD_VuDucHuyHoang_HACKATHON_005
 - **Hệ điều hành:** (Windows / macOS)
-- **Phiên bản Java, Node.js:**
+- **Phiên bản Java, Node.js:18
 
 ---
 
@@ -140,11 +140,80 @@ Ca 8  | Mong đợi: HTTP 409 (PENDING quá ngày giao)
 Ghi các ca: thêm 1–10 suất, thêm từ 11 suất, thêm vượt số suất còn lại, tăng suất lần 3, số suất mới sai, đơn đã tới ngày giao, xem lịch sử.
 
 ```shell
-(Lệnh hoặc thao tác đã chạy)
+# Nạp sạch database/init.sql, CATERINGBOX_TODAY=2026-12-16, bảng quantity_change_logs tự tạo bởi JPA ddl-auto=update
+# Ca 1: Đơn #5 (40 suất, còn 5 suất) tăng 40 -> 46 (vượt suất còn lại)
+POST http://localhost:8080/api/orders/5/quantity   Body: {"newQuantity":46}
+
+# Ca 2: Đơn #5 tăng 40 -> 45 (thêm 5 suất, bậc 1-10 = 100%)
+POST http://localhost:8080/api/orders/5/quantity   Body: {"newQuantity":45}
+
+# Ca 3: Đơn #7 (20 suất, unitPrice=48000) tăng 20 -> 35 (thêm 15 suất: 10*100% + 5*90%)
+POST http://localhost:8080/api/orders/7/quantity   Body: {"newQuantity":35}
+
+# Ca 4: Đơn #7 tăng lần 2: 35 -> 40 (thêm 5 suất, tính phí riêng từng lần = 5*48000)
+POST http://localhost:8080/api/orders/7/quantity   Body: {"newQuantity":40}
+
+# Ca 5: Đơn #9 (đã modifyCount=2) tăng lần 3: 18 -> 19
+POST http://localhost:8080/api/orders/9/quantity   Body: {"newQuantity":19}
+
+# Ca 6: Đơn #1 giao hôm nay (2026-12-16) tăng 30 -> 31
+POST http://localhost:8080/api/orders/1/quantity   Body: {"newQuantity":31}
+
+# Ca 7: Đơn #8 (CANCELLED), #11 (DELIVERED), #999 (không tồn tại)
+POST http://localhost:8080/api/orders/8/quantity   Body: {"newQuantity":15}
+POST http://localhost:8080/api/orders/11/quantity  Body: {"newQuantity":30}
+POST http://localhost:8080/api/orders/999/quantity Body: {"newQuantity":30}
+
+# Ca 8: newQuantity sai (thiếu, bằng, nhỏ hơn, số thập phân, chuỗi, thêm > 30 suất)
+POST http://localhost:8080/api/orders/10/quantity  Body: {} | {"newQuantity":20} | {"newQuantity":15} | {"newQuantity":25.5} | {"newQuantity":"25"}
+POST http://localhost:8080/api/orders/21/quantity  Body: {"newQuantity":41}
+
+# Ca 9: Kiểm tra trực tiếp MySQL & khởi động lại Backend rồi gọi GET /api/orders/7
+SELECT id, order_id, old_quantity, new_quantity, added_quantity, fee, created_at FROM quantity_change_logs ORDER BY id;
+GET http://localhost:8080/api/orders/7
 ```
 
 ```text
-(Kết quả)
+Ca 1  | Mong đợi: HTTP 409
+      | Thực tế : HTTP 409 | {"error":"Not enough boxes left for this menu item on that day (remaining: 5)"}
+
+Ca 2  | Mong đợi: HTTP 200, fee=225000, baseAmount giữ nguyên 1800000
+      | Thực tế : HTTP 200 | qty=45, base=1800000, added=225000, mod=1, fee=225000, histCount=1
+
+Ca 3  | Mong đợi: HTTP 200, fee=696000, baseAmount giữ nguyên 960000
+      | Thực tế : HTTP 200 | qty=35, base=960000, added=696000, mod=1, fee=696000, histCount=1
+
+Ca 4  | Mong đợi: HTTP 200, fee=240000 (tính riêng lần 2), addedAmount=936000, modifyCount=2
+      | Thực tế : HTTP 200 | qty=40, base=960000, added=936000, mod=2, fee=240000, histCount=2
+
+Ca 5  | Mong đợi: HTTP 409 (lần 3)
+      | Thực tế : HTTP 409 | {"error":"Maximum change limit (2) reached"}
+
+Ca 6  | Mong đợi: HTTP 409 (đã tới ngày giao TODAY)
+      | Thực tế : HTTP 409 | {"error":"The delivery day has come; boxes can no longer be added"}
+
+Ca 7  | Mong đợi: #8 -> 409, #11 -> 409, #999 -> 404
+      | Thực tế :
+        #8  -> HTTP 409 | {"error":"Only PENDING or CONFIRMED orders can be changed"}
+        #11 -> HTTP 409 | {"error":"Only PENDING or CONFIRMED orders can be changed"}
+        #999-> HTTP 404 | {"error":"Order not found"}
+
+Ca 8  | Mong đợi: tất cả HTTP 400
+      | Thực tế :
+        missing -> HTTP 400 | {"error":"newQuantity is required"}
+        equal   -> HTTP 400 | {"error":"newQuantity must be greater than the current quantity"}
+        less    -> HTTP 400 | {"error":"newQuantity must be greater than the current quantity"}
+        decimal -> HTTP 400 | {"error":"newQuantity must be a whole integer"}
+        string  -> HTTP 400 | {"error":"newQuantity must be a whole integer"}
+        add>30  -> HTTP 400 | {"error":"One change adds at most 30 boxes"}
+
+Ca 9  | Mong đợi: MySQL lưu đủ 3 dòng lịch sử; sau khi restart Backend gọi GET /api/orders/7 vẫn trả đủ 2 dòng lịch sử của đơn #7
+      | Thực tế :
+        MySQL quantity_change_logs:
+          1 | order_id=5 | 40 -> 45 (+5)  | fee=225000 | 2026-12-16
+          2 | order_id=7 | 20 -> 35 (+15) | fee=696000 | 2026-12-16
+          3 | order_id=7 | 35 -> 40 (+5)  | fee=240000 | 2026-12-16
+        GET /api/orders/7 (sau restart Backend): HTTP 200 | history=[{id:2,oldQuantity:20,newQuantity:35,addedQuantity:15,fee:696000,createdAt:"2026-12-16"},{id:3,oldQuantity:35,newQuantity:40,addedQuantity:5,fee:240000,createdAt:"2026-12-16"}]
 ```
 
 ---
@@ -153,12 +222,18 @@ Ghi các ca: thêm 1–10 suất, thêm từ 11 suất, thêm vượt số suấ
 
 Ghi các ca: giao đúng giờ, phí dịch vụ chạm trần, giao trễ từ 30 phút, số phút trễ sai, giao đơn chưa xác nhận hoặc chưa tới ngày giao, tăng suất sau giờ chốt bếp (theo quyết định của bạn), báo cáo một ngày, báo cáo sai tham số.
 
+### Tăng suất sau giờ chốt bếp (Quy tắc tự quyết tại `docs/spec.md` mục 3.3 – đã chạy thật ở T03)
+
 ```shell
-(Lệnh hoặc thao tác đã chạy)
+# TODAY=2026-12-16, đơn #3 giao ngày mai (2026-12-17, CONFIRMED, quantity=25), tăng 25 -> 26
+POST http://localhost:8080/api/orders/3/quantity   Body: {"newQuantity":26}
+GET  http://localhost:8080/api/orders/3
 ```
 
 ```text
-(Kết quả)
+Mong đợi: HTTP 409, dữ liệu đơn #3 không thay đổi (quantity=25, modifyCount=0, addedAmount=0, history=[])
+Thực tế : HTTP 409 | {"error":"Kitchen cutoff passed for tomorrow's delivery; boxes can no longer be added"}
+          GET /api/orders/3 -> qty=25, mod=0, added=0, histCount=0
 ```
 
 ---

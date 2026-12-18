@@ -14,11 +14,18 @@ import com.cateringbox.exception.ApiException;
 import com.cateringbox.model.MealOrder;
 import com.cateringbox.model.MenuItem;
 import com.cateringbox.model.OrderStatus;
+import com.cateringbox.model.QuantityChangeLog;
 import com.cateringbox.repository.MealOrderRepository;
 import com.cateringbox.repository.MenuItemRepository;
+import com.cateringbox.repository.QuantityChangeLogRepository;
+import com.fasterxml.jackson.databind.node.DecimalNode;
+import com.fasterxml.jackson.databind.node.IntNode;
+import com.fasterxml.jackson.databind.node.TextNode;
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -37,11 +44,15 @@ class MealOrderServiceTest {
   @Mock
   private MenuItemRepository menuItemRepository;
 
+  @Mock
+  private QuantityChangeLogRepository quantityChangeLogRepository;
+
   private MealOrderService mealOrderService;
 
   @BeforeEach
   void setUp() {
-    mealOrderService = new MealOrderService(mealOrderRepository, menuItemRepository, "2026-12-16");
+    mealOrderService = new MealOrderService(
+        mealOrderRepository, menuItemRepository, quantityChangeLogRepository, "2026-12-16");
   }
 
   private MenuItem buildMenuItem(Long id, String name, int unitPrice, int dailyLimit) {
@@ -196,5 +207,74 @@ class MealOrderServiceTest {
 
     ApiException ex = assertThrows(ApiException.class, () -> mealOrderService.confirmOrder(999L));
     assertEquals(HttpStatus.NOT_FOUND, ex.getStatus());
+  }
+
+  @Test
+  void calculateAddedFee_tierPricingAndHalfUpRounding() {
+    assertEquals(225000, MealOrderService.calculateAddedFee(45000, 5));
+    assertEquals(480000, MealOrderService.calculateAddedFee(48000, 10));
+    assertEquals(696000, MealOrderService.calculateAddedFee(48000, 15));
+    assertEquals(649000, MealOrderService.calculateAddedFee(55000, 12));
+  }
+
+  @Test
+  void changeQuantity_usesOrderUnitPriceNotMenuItemPrice_andSavesLog() {
+    MenuItem item = buildMenuItem(5L, "Mi Quang tom thit", 99000, 40);
+    MealOrder order = buildOrder(7L, OrderStatus.PENDING, LocalDate.of(2026, 12, 18));
+    order.setMenuItem(item);
+    order.setQuantity(20);
+    order.setUnitPrice(48000);
+    order.setBaseAmount(960000);
+    order.setModifyCount(0);
+    order.setAddedAmount(0);
+
+    when(mealOrderRepository.findById(7L)).thenReturn(Optional.of(order));
+    when(menuItemRepository.findByIdForUpdate(5L)).thenReturn(Optional.of(item));
+    when(mealOrderRepository.sumQuantityByMenuItemIdAndDeliveryDateAndStatusIn(eq(5L), eq(LocalDate.of(2026, 12, 18)), any()))
+        .thenReturn(20);
+    when(mealOrderRepository.save(any(MealOrder.class))).thenAnswer(inv -> inv.getArgument(0));
+    when(quantityChangeLogRepository.findByOrderIdOrderByIdAsc(7L)).thenReturn(List.of());
+
+    Map<String, Object> result = mealOrderService.changeQuantity(7L, new IntNode(35));
+
+    assertEquals(696000, result.get("fee"));
+    assertEquals(35, order.getQuantity());
+    assertEquals(1, order.getModifyCount());
+    assertEquals(696000, order.getAddedAmount());
+    assertEquals(960000, order.getBaseAmount());
+    assertEquals(48000, order.getUnitPrice());
+    verify(quantityChangeLogRepository).save(any(QuantityChangeLog.class));
+  }
+
+  @Test
+  void changeQuantity_tomorrowDeliveryKitchenCutoff_throws409() {
+    MealOrder order = buildOrder(3L, OrderStatus.CONFIRMED, LocalDate.of(2026, 12, 17));
+    order.setQuantity(25);
+    when(mealOrderRepository.findById(3L)).thenReturn(Optional.of(order));
+
+    ApiException ex = assertThrows(ApiException.class, () -> mealOrderService.changeQuantity(3L, new IntNode(26)));
+    assertEquals(HttpStatus.CONFLICT, ex.getStatus());
+    assertEquals(25, order.getQuantity());
+    verify(mealOrderRepository, never()).save(any());
+  }
+
+  @Test
+  void changeQuantity_decimalOrStringOrMissing_throws400() {
+    ApiException ex1 = assertThrows(ApiException.class, () -> mealOrderService.changeQuantity(7L, null));
+    ApiException ex2 = assertThrows(ApiException.class, () -> mealOrderService.changeQuantity(7L, new DecimalNode(new BigDecimal("25.5"))));
+    ApiException ex3 = assertThrows(ApiException.class, () -> mealOrderService.changeQuantity(7L, new TextNode("25")));
+    assertEquals(HttpStatus.BAD_REQUEST, ex1.getStatus());
+    assertEquals(HttpStatus.BAD_REQUEST, ex2.getStatus());
+    assertEquals(HttpStatus.BAD_REQUEST, ex3.getStatus());
+  }
+
+  @Test
+  void changeQuantity_exceedsMaxAddedBoxes30_throws400() {
+    MealOrder order = buildOrder(21L, OrderStatus.PENDING, LocalDate.of(2026, 12, 23));
+    order.setQuantity(10);
+    when(mealOrderRepository.findById(21L)).thenReturn(Optional.of(order));
+
+    ApiException ex = assertThrows(ApiException.class, () -> mealOrderService.changeQuantity(21L, new IntNode(41)));
+    assertEquals(HttpStatus.BAD_REQUEST, ex.getStatus());
   }
 }
